@@ -54,11 +54,11 @@ const recorte = (lista, mes) => {
   const n = new Map(); for (const x of lista) n.set(mes(x), (n.get(mes(x)) || 0) + 1);
   const j = janela(n); return { j, itens: lista.filter(x => mes(x) >= j.ini && mes(x) <= j.fim) };
 };
-function conferir(fonte, total, j, min, max) {
+function conferir(fonte, total, j, min, max, oque = 'roubos') {
   const a = antes.periodos[fonte];
   if (a) {
     if (mesTexto(j.fim) < a.fim) throw Error(`${fonte}: o período voltou de ${a.fim} para ${mesTexto(j.fim)}`);
-    if (total < a.total * min || total > a.total * max) throw Error(`${fonte}: ${total} roubos, contra ${a.total} antes`);
+    if (total < a.total * min || total > a.total * max) throw Error(`${fonte}: ${total} ${oque}, contra ${a.total} antes`);
   }
   return { inicio: mesTexto(j.ini), fim: mesTexto(j.fim), total };
 }
@@ -148,6 +148,83 @@ function espiritoSanto() {
   return { periodo: conferir('es', pontos.length, j, 0.5, 2), pontos };
 }
 
+// ---- Outros estados: roubos registro a registro, já com coordenada, reunidos das secretarias em github.com/felipe-software/crime-livre (MIT).
+const CL = 'https://raw.githubusercontent.com/felipe-software/crime-livre/main/data/';
+/// CSV com aspas.
+function tabela(texto, sep) {
+  const q = l => [...l.matchAll(new RegExp(`(?:^|${sep})(?:"((?:[^"]|"")*)"|([^${sep}]*))`, 'g'))].map(m => m[1] ?? m[2]), L = texto.replace(/^\uFEFF/, '').split(/\r?\n/), H = q(L[0]);
+  return L.slice(1).filter(Boolean).map(l => { const v = q(l); return Object.fromEntries(H.map((h, i) => [h, v[i] ?? ''])) });
+}
+const mesDe = d => +d.slice(0, 4) * 12 + +d.slice(5, 7) - 1;
+/// Os dois últimos anos publicados do estado.
+function registros(uf) {
+  const ano = +hoje.slice(0, 4), out = [];
+  for (let a = ano; a > ano - 3 && out.length < 2; a--) try { out.push(tabela(fs.readFileSync(baixar(`cl-${uf}-${a}.csv`, `${CL}${uf}/roubos-${a}.csv`), 'utf8'), ',')) } catch (e) { if (!e.http) throw e }
+  if (!out.length) throw Error(`${uf}: nenhum arquivo de roubos`);
+  return out.flat();
+}
+/// Muitos registros exatamente no mesmo ponto: é o centro do bairro ou o lugar padrão de quando faltou o endereço, e criaria uma área crítica falsa.
+function semPadrao(P, max, nome) {
+  const k = p => p[0].toFixed(5) + p[1].toFixed(5), n = new Map(); for (const p of P) n.set(k(p), (n.get(k(p)) || 0) + 1);
+  const bons = P.filter(p => n.get(k(p)) < max); console.log(`${nome}: ${P.length - bons.length} de ${P.length} em pontos repetidos, descartados`); return bons;
+}
+const comPonto = x => /^(ponto|rua)$/.test(x.precisao) && +x.latitude < 6 && +x.latitude > -34 && +x.longitude < -32 && +x.longitude > -74;
+function para() {
+  const { j, itens } = recorte(registros('PA').filter(x => /^\d{4}-\d\d-/.test(x.data)), x => mesDe(x.data)), p = itens.filter(comPonto);
+  if (p.length < itens.length * 0.8) throw Error(`pa: só ${p.length} de ${itens.length} com o ponto`);
+  return { periodo: conferir('pa', p.length, j, 0.6, 1.6), pontos: semPadrao(p.map(x => [+x.latitude, +x.longitude, parseInt(x.hora) >= 0 ? parseInt(x.hora) : 21]), 30, 'pa') };
+}
+/// Manaus publica só o ano, sem a hora: metade conta de dia e metade de noite.
+function manaus() {
+  const L = registros('AM').filter(comPonto), ano = Math.max(...L.map(x => +x.data.slice(0, 4))), p = L.filter(x => +x.data.slice(0, 4) === ano);
+  return { periodo: conferir('am', p.length, { ini: ano * 12, fim: ano * 12 + 11 }, 0.6, 1.6), pontos: semPadrao(p.map((x, i) => [+x.latitude, +x.longitude, i % 2 ? 12 : 21]), 30, 'am') };
+}
+const dentro = (aneis, la, lo) => { let d = false; for (const r of aneis) for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > la) !== (r[j][1] > la) && lo < (r[j][0] - r[i][0]) * (la - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) d = !d; return d };
+/// RS e MG informam o bairro: o total vai para o bairro do IBGE com o mesmo nome ou onde o ponto central cai.
+function porBairro(uf) {
+  const B = base('bairros.json').bairros.filter(b => b.uf === uf), chave = new Map(B.map(b => [norm(b.municipio) + '|' + norm(b.nome), b])), S = new Map();
+  const { j, itens } = recorte(registros(uf), x => mesDe(x.data)), achado = new Map(); let n = 0;
+  for (const x of itens) {
+    if (x.precisao === 'cidade') continue; n++;
+    const k = norm(x.cidade) + '|' + norm(x.bairro);
+    if (!achado.has(k)) achado.set(k, chave.get(k) || B.find(b => norm(b.municipio) === norm(x.cidade) && dentro(b.aneis, +x.latitude, +x.longitude)));
+    const b = achado.get(k); if (b) S.set(b, (S.get(b) || 0) + 1);
+  }
+  const total = [...S.values()].reduce((a, b) => a + b, 0); console.log(uf, itens.length, 'roubos,', n, 'com bairro,', total, 'no mapa');
+  // Abaixo de 50 por km² o app não destaca, então nem vai no arquivo.
+  return { periodo: conferir(uf.toLowerCase(), total, j, 0.6, 1.6), regioes: [...S].filter(([b, n]) => n / Math.max(b.km2, 0.1) >= 50 && n >= 20).map(([b, n]) => ({ nome: `${b.nome}, ${b.municipio}`, roubos: n, km2: b.km2, aneis: b.aneis })) };
+}
+
+// ---- Acidentes com feridos ou mortos: PRF (rodovias federais, fora de SP) e Infosiga (SP inteiro). Só ficam os trechos em que eles se repetem.
+function focos(P, raio, min) {
+  const C = 0.01, G = new Map(), k = (a, b) => a * 1e5 + b, cel = x => Math.floor(x / C);
+  P.forEach((p, i) => { const c = k(cel(p[0]), cel(p[1])); (G.get(c) || G.set(c, []).get(c)).push(i) });
+  const perto = (p, r) => { const o = [], kx = 111200 * Math.cos(p[0] * Math.PI / 180); for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const q of G.get(k(cel(p[0]) + i, cel(p[1]) + j)) || []) if (Math.hypot((P[q][0] - p[0]) * 111200, (P[q][1] - p[1]) * kx) <= r) o.push(q); return o };
+  const n = P.map(p => perto(p, raio).length), usado = new Uint8Array(P.length), out = [];
+  for (const i of [...n.keys()].filter(i => n[i] >= min).sort((a, b) => n[b] - n[a] || a - b)) {
+    if (usado[i]) continue;
+    const v = perto(P[i], raio).filter(q => !usado[q]); if (v.length < min) continue;
+    out.push([+P[i][0].toFixed(5), +P[i][1].toFixed(5), v.length, v.reduce((t, q) => t + P[q][2], 0)]); for (const q of perto(P[i], raio * 2)) usado[q] = 1;
+  }
+  return out;
+}
+const numero = s => +String(s).replace(',', '.');
+function acidentesPRF() {
+  const pag = fs.readFileSync(baixar('prf.html', 'https://www.gov.br/prf/pt-br/acesso-a-informacao/dados-abertos/dados-abertos-da-prf'), 'utf8'), ids = new Map();
+  for (const m of pag.matchAll(/Documento CSV de Acidentes (\d{4}) \(Agrupados por ocorr/g)) { const id = /file\/d\/([\w-]+)/.exec(pag.slice(m.index, m.index + 1500))?.[1]; if (id && !ids.has(m[1])) ids.set(m[1], id) }
+  const anos = [...ids.keys()].sort().slice(-2); if (anos.length < 2) throw Error('prf: não achei os arquivos na página');
+  const L = anos.flatMap(a => tabela(execFileSync('unzip', ['-p', baixar(`prf-${a}.zip`, `https://drive.usercontent.google.com/download?id=${ids.get(a)}&export=download&confirm=t`)], { maxBuffer: 1 << 28 }).toString('latin1'), ';'));
+  const { j, itens } = recorte(L.filter(x => /Feridas|Fatais/.test(x.classificacao_acidente)), x => mesDe(x.data_inversa));
+  return { periodo: conferir('prf', itens.length, j, 0.6, 1.6, 'acidentes'), trechos: focos(itens.filter(x => x.uf !== 'SP').map(x => [numero(x.latitude), numero(x.longitude), +x.mortos]).filter(p => p[0] < 6 && p[0] > -34 && p[1] < -32 && p[1] > -74), 400, 8) };
+}
+function acidentesSP() {
+  const z = baixar('infosiga.zip', 'https://infosiga.detran.sp.gov.br/painel/download/file/dados_infosiga.zip');
+  const arq = execFileSync('unzip', ['-Z1', z]).toString().split(/\s+/).filter(x => /^sinistros_.*csv$/.test(x)).sort().slice(-2);
+  const tudo = arq.flatMap(a => tabela(execFileSync('unzip', ['-p', z, a], { maxBuffer: 1 << 30 }).toString('latin1'), ';').filter(x => /^SINISTRO/.test(x.tipo_registro)).map(x => [numero(x.latitude), numero(x.longitude), +x.qtd_gravidade_fatal || 0, mesDe(x.ano_mes_sinistro), /RODOV/.test(x.tipo_via)]));
+  const { j, itens } = recorte(tudo, x => x[3]), bons = semPadrao(itens.filter(p => p[0] < -19.7 && p[0] > -25.4 && p[1] < -44 && p[1] > -53.2), 10, 'infosiga');
+  return { periodo: conferir('infosiga', itens.length, j, 0.6, 1.6, 'acidentes'), trechos: [...focos(bons.filter(p => p[4]), 400, 8), ...focos(bons.filter(p => !p[4]), 120, 10)] };
+}
+
 /// 10 bytes por lugar: latitude e longitude × 100.000 (Int32), roubos de dia e de noite (UInt8), em ordem de latitude.
 function binario(pontos) {
   const pts = new Map();
@@ -163,10 +240,10 @@ function rio() {
   const I = n => { const i = L[0].indexOf(n); if (i < 0) throw Error('rj: sem a coluna ' + n); return i }, [a, m, r, v] = ['ano', 'mes', 'roubo_rua', 'roubo_veiculo'].map(I);
   const { j, itens } = recorte(L.slice(1).filter(x => +x[a]), x => +x[a] * 12 + +x[m] - 1), S = {};
   for (const x of itens) S[x[0]] = (S[x[0]] || 0) + +x[r] + +x[v];
-  const regioes = base('rj.json').filter(d => d.dp in S).map(d => ({ dp: d.dp, municipio: d.municipio, roubos: S[d.dp], km2: d.km2, aneis: d.aneis }));
+  const regioes = base('rj.json').filter(d => d.dp in S).map(d => ({ nome: `${d.dp}ª DP, ${d.municipio}`, roubos: S[d.dp], km2: d.km2, aneis: d.aneis }));
   const periodo = conferir('rj', regioes.reduce((t, d) => t + d.roubos, 0), j, 0.6, 1.6);
   if (regioes.length < 130) throw Error(`rj: só ${regioes.length} delegacias`);
-  return { periodo, texto: JSON.stringify({ fonte: 'ISP-RJ', inicio: periodo.inicio, fim: periodo.fim, regioes }) };
+  return { periodo, regioes };
 }
 
 // ---- Radares do OpenStreetMap.
@@ -184,20 +261,28 @@ function radares() {
 }
 
 (async () => {
-  const v = { formato: 1, gerado: antes.gerado || hoje, arquivos: { ...antes.arquivos }, periodos: { ...antes.periodos }, radares: antes.radares }; let falhas = 0, mudou = false;
+  const v = { formato: 2, gerado: antes.gerado || hoje, arquivos: { ...antes.arquivos }, periodos: { ...antes.periodos }, radares: antes.radares }; let falhas = 0, mudou = antes.formato !== 2;
   const gravar = (nome, conteudo) => {
     const b = Buffer.from(conteudo), sha256 = crypto.createHash('sha256').update(b).digest('hex'); if (v.arquivos[nome]?.sha256 === sha256) return console.log(nome, 'igual');
     fs.writeFileSync(path.join(SAIDA, nome), b); v.arquivos[nome] = { sha256, bytes: b.length }; mudou = true; console.log(nome, 'novo:', b.length, 'bytes');
   };
   const parte = async (nome, f) => { try { await f() } catch (e) { const fora = e instanceof ForaDoAr; if (!fora) falhas++; console.log(`::${fora ? 'warning' : 'error'}::${nome}: ${e.message.split('\n')[0]}`) } };
   await parte('roubos', async () => {
-    const planilhas = planilhasSP(), fontes = JSON.stringify([planilhas, await resumosES()]), f = SAIDA + '/fontes.json';
-    if (fs.existsSync(f) && fs.readFileSync(f, 'utf8') === fontes) return console.log('roubos.bin: SP e ES não publicaram nada novo');
+    const planilhas = planilhasSP(), pa = para(), am = manaus(), marca = o => crypto.createHash('sha256').update(JSON.stringify(o.pontos)).digest('hex').slice(0, 16);
+    const fontes = JSON.stringify([planilhas, await resumosES(), marca(pa), marca(am)]), f = SAIDA + '/fontes.json';
+    if (fs.existsSync(f) && fs.readFileSync(f, 'utf8') === fontes) return console.log('roubos.bin: nada novo em SP, ES, PA e AM');
     const es = espiritoSanto(), sp = await saoPaulo(planilhas);
-    gravar('roubos.bin', binario([...sp.pontos, ...es.pontos])); v.periodos.sp = sp.periodo; v.periodos.es = es.periodo;
+    gravar('roubos.bin', binario([...sp.pontos, ...es.pontos, ...pa.pontos, ...am.pontos])); Object.assign(v.periodos, { sp: sp.periodo, es: es.periodo, pa: pa.periodo, am: am.periodo });
     fs.writeFileSync(f, fontes);
   });
-  await parte('rio', () => { const r = rio(); gravar('regioes.json', r.texto); v.periodos.rj = r.periodo });
+  await parte('regiões', () => {
+    const r = rio(), rs = porBairro('RS'), mg = porBairro('MG');
+    gravar('regioes.json', JSON.stringify({ cobertura: base('cobertura.json'), regioes: [...r.regioes, ...rs.regioes, ...mg.regioes] })); Object.assign(v.periodos, { rj: r.periodo, rs: rs.periodo, mg: mg.periodo });
+  });
+  await parte('acidentes', () => {
+    const p = acidentesPRF(), s = acidentesSP(), trechos = [...p.trechos, ...s.trechos]; if (trechos.length < 500) throw Error(`acidentes: só ${trechos.length} trechos`);
+    gravar('acidentes.json', JSON.stringify({ trechos })); Object.assign(v.periodos, { prf: p.periodo, infosiga: s.periodo }); console.log('trechos com acidentes:', trechos.length);
+  });
   await parte('radares', () => {
     const r = radares(), f = SAIDA + '/radares.json', lista = t => JSON.stringify(JSON.parse(t).radares);
     // A data só muda quando algum radar mudou.
@@ -206,7 +291,7 @@ function radares() {
   });
   // Dado velho demais é sinal de que uma fonte parou ou mudou de endereço.
   const agora = +hoje.slice(0, 4) * 12 + +hoje.slice(5, 7) - 1, idade = t => agora - (+t.slice(0, 4) * 12 + +t.slice(5, 7) - 1);
-  for (const [f, max] of [['sp', 4], ['rj', 4], ['es', 30]]) if (idade(v.periodos[f].fim) > max) { falhas++; console.log(`::error::${f}: os dados param em ${v.periodos[f].fim}`) }
+  for (const [f, max] of [['sp', 4], ['rj', 4], ['pa', 5], ['rs', 5], ['mg', 5], ['prf', 5], ['infosiga', 5], ['es', 30], ['am', 30]]) if (v.periodos[f] && idade(v.periodos[f].fim) > max) { falhas++; console.log(`::error::${f}: os dados param em ${v.periodos[f].fim}`) }
   if (mudou) { v.gerado = hoje; fs.writeFileSync(SAIDA + '/versao.json', JSON.stringify(v, null, 1) + '\n') }
   console.log(JSON.stringify(v.periodos), 'radares', v.radares, 'falhas', falhas);
   if (!CACHE) fs.rmSync(TMP, { recursive: true });
