@@ -11,8 +11,8 @@
    "bytes": 1004805
   },
   "radares.json": {
-   "sha256": "ea30c6759bfd890e3943d005cb0ebaf57b7fc4128e556c1a113eaf157a55ccf0",
-   "bytes": 305563
+   "sha256": "98562ce103f9dc719fb86c518943f0dd0038b67f0792ccf5c1a30884696671eb",
+   "bytes": 305591
   }
  },
  "periodos": {
@@ -32,5 +32,5 @@
    "total": 71388
   }
  },
- "radares": 10322
+ "radares": 10323
 }
