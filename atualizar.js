@@ -8,8 +8,28 @@ const antes = fs.existsSync(SAIDA + '/versao.json') ? JSON.parse(fs.readFileSync
 
 function baixar(nome, url, extra = []) {
   const f = path.join(TMP, nome);
-  if (CACHE && fs.existsSync(f)) return f;
+  if (fs.existsSync(f)) return f;
   execFileSync('curl', ['-fsSL', '--retry', '3', '--retry-delay', '10', '-m', '400', '-A', 'carbin-dados/1.0', '-o', f, ...extra, url], { stdio: ['ignore', 'ignore', 'inherit'] });
+  return f;
+}
+
+/// Tamanho e data do arquivo no site, para saber se mudou sem baixar.
+const cabecalho = url => {
+  const h = execFileSync('curl', ['-fsSLI', '--retry', '3', '-m', '60', '-A', 'carbin-dados/1.0', url]).toString().toLowerCase(), g = n => [...h.matchAll(new RegExp(`^${n}: *(.+?)\\s*$`, 'gm'))].pop()?.[1];
+  return { bytes: +g('content-length'), data: g('last-modified') || g('etag') || '' };
+};
+/// O site da SSP-SP é lento para quem está fora do Brasil: baixa em pedaços ao mesmo tempo.
+async function baixarGrande(nome, url, bytes) {
+  const f = path.join(TMP, nome); if (CACHE && fs.existsSync(f)) return f;
+  if (!(bytes > 1e6)) throw Error(`${nome}: tamanho desconhecido`);
+  const n = 6, passo = Math.ceil(bytes / n), t = Date.now();
+  await Promise.all([...Array(n).keys()].map(i => new Promise((ok, no) => {
+    const fim = Math.min(bytes, (i + 1) * passo) - 1;
+    spawn('curl', ['-fsSL', '--retry', '4', '--retry-delay', '5', '--retry-all-errors', '-m', '600', '-A', 'carbin-dados/1.0', '-r', `${i * passo}-${fim}`, '-o', `${f}.${i}`, url], { stdio: 'ignore' })
+      .on('close', c => c || fs.statSync(`${f}.${i}`).size !== fim - i * passo + 1 ? no(Error(`${nome}: pedaço ${i} falhou (${c})`)) : ok()).on('error', no);
+  })));
+  const s = fs.openSync(f, 'w'); for (let i = 0; i < n; i++) { fs.writeSync(s, fs.readFileSync(`${f}.${i}`)); fs.rmSync(`${f}.${i}`) } fs.closeSync(s);
+  console.log(nome, Math.round(bytes / 1e6), 'MB em', Math.round((Date.now() - t) / 1000), 's');
   return f;
 }
 
@@ -71,12 +91,15 @@ async function planilha(f) {
   if (!out.length) throw Error('planilha sem roubos: ' + f);
   return out;
 }
-async function saoPaulo() {
-  const url = a => `https://www.ssp.sp.gov.br/assets/estatistica/transparencia/spDados/SPDadosCriminais_${a}.xlsx`, ano = +hoje.slice(0, 4);
-  let anos = [ano - 1, ano];
-  // Em janeiro a planilha do ano novo ainda não existe.
-  try { baixar(`ssp${ano}.xlsx`, url(ano)) } catch { anos = [ano - 2, ano - 1] }
-  const partes = await Promise.all(anos.map(a => planilha(baixar(`ssp${a}.xlsx`, url(a)))));
+const urlSP = a => `https://www.ssp.sp.gov.br/assets/estatistica/transparencia/spDados/SPDadosCriminais_${a}.xlsx`;
+/// As duas planilhas mais novas; em janeiro a do ano novo ainda não existe.
+function planilhasSP() {
+  const ano = +hoje.slice(0, 4), ver = a => ({ ano: a, ...cabecalho(urlSP(a)) });
+  try { return [ver(ano - 1), ver(ano)] } catch { return [ver(ano - 2), ver(ano - 1)] }
+}
+async function saoPaulo(planilhas) {
+  const partes = [];
+  for (const p of planilhas) partes.push(await planilha(await baixarGrande(`ssp${p.ano}.xlsx`, urlSP(p.ano), p.bytes)));
   const { j, itens } = recorte(partes.flat(), x => x[3]);
   return { periodo: conferir('sp', itens.length, j, 0.7, 1.4), pontos: itens.map(x => [x[0], x[1], x[2]]) };
 }
@@ -85,14 +108,24 @@ async function saoPaulo() {
 const norm = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 const rua = s => norm(s).replace(/^(AVENIDA|AV|RUA|R|RODOVIA|ROD|TRAVESSA|TV|ALAMEDA|AL|PRACA|PCA|ESTRADA|EST|BECO|LADEIRA|ESCADARIA|VIA)\b\.? */, '').replace(/^(DR|DOUTOR|PROF|PROFESSOR|PROFESSORA|GOV|GOVERNADOR|PRES|PRESIDENTE|CEL|CORONEL) /, '');
 const km = (a, b) => Math.hypot((a[0] - b[0]) * 111.2, (a[1] - b[1]) * 104.5);
+const arquivosES = [
+  ['pessoa', '9815cc60-37c1-49c7-8be0-d72f54a456e6/resource/c16c37b7-6b3e-4bd0-8462-eb39a4a0f24a/download/roubo-a-pessoa.csv'],
+  ['veiculo', 'd3f44a72-d901-4f80-820e-56f47aaa474e/resource/1e1e7861-c433-4e86-9e18-64250776b22b/download/roubo-de-veiculo.csv'],
+  ['celular', '356fa62d-7aa9-49a4-bc3c-62d46f078f92/resource/1625ba2d-8020-4d65-b982-a28c65806e18/download/roubo-celular.csv'],
+].map(([f, u]) => [f, 'https://dados.es.gov.br/dataset/' + u]);
+/// O site do ES não informa a data do arquivo e pede 10 s entre os acessos.
+async function resumosES() {
+  const out = [];
+  for (const [f, url] of arquivosES) {
+    if (out.length && !CACHE) await new Promise(ok => setTimeout(ok, 10_000));
+    out.push(crypto.createHash('sha256').update(fs.readFileSync(baixar(`es-${f}.csv`, url))).digest('hex').slice(0, 16));
+  }
+  return out;
+}
 function espiritoSanto() {
-  const { bairros, cidades, ruas } = base('es.json'), u = 'https://dados.es.gov.br/dataset/', vistos = new Set(), linhas = [];
-  for (const [f, url] of [
-    ['pessoa', '9815cc60-37c1-49c7-8be0-d72f54a456e6/resource/c16c37b7-6b3e-4bd0-8462-eb39a4a0f24a/download/roubo-a-pessoa.csv'],
-    ['veiculo', 'd3f44a72-d901-4f80-820e-56f47aaa474e/resource/1e1e7861-c433-4e86-9e18-64250776b22b/download/roubo-de-veiculo.csv'],
-    ['celular', '356fa62d-7aa9-49a4-bc3c-62d46f078f92/resource/1625ba2d-8020-4d65-b982-a28c65806e18/download/roubo-celular.csv'],
-  ]) {
-    const L = fs.readFileSync(baixar(`es-${f}.csv`, u + url)).toString('latin1').split(/\r?\n/), H = L[0].split(';').map(norm);
+  const { bairros, cidades, ruas } = base('es.json'), vistos = new Set(), linhas = [];
+  for (const [f, url] of arquivosES) {
+    const L = fs.readFileSync(baixar(`es-${f}.csv`, url)).toString('latin1').split(/\r?\n/), H = L[0].split(';').map(norm);
     const c = ['DATA DO FATO', 'HORA DO FATO', 'MUNICIPIO', 'BAIRRO', 'LOGRADOURO'].map(n => { const i = H.indexOf(n); if (i < 0) throw Error(`es: sem a coluna ${n} em ${f}`); return i });
     for (const x of L.slice(1)) {
       const v = x.split(';'), d = /^(\d\d)\/(\d\d)\/(\d{4})$/.exec((v[c[0]] || '').trim());
@@ -134,7 +167,7 @@ function rio() {
 function radares() {
   const q = '[out:json][timeout:180];area["ISO3166-1"="BR"][admin_level=2]->.b;node["highway"="speed_camera"](area.b);out body;';
   let e; for (const s of ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']) {
-    try { e = JSON.parse(fs.readFileSync(baixar('osm_radares.json', s, ['--data-urlencode', 'data=' + q]))).elements; if (e.length) break } catch (x) { console.log('radares:', s, x.message.split('\n')[0]) }
+    try { e = JSON.parse(fs.readFileSync(baixar('osm_radares.json', s, ['--data-urlencode', 'data=' + q]))).elements; if (e.length) break } catch (x) { if (!CACHE) fs.rmSync(TMP + '/osm_radares.json', { force: true }); console.log('radares:', s, x.message.split('\n')[0]) }
   }
   const n = antes.radares; if (!e || e.length < 5000 || n && (e.length < n * 0.9 || e.length > n * 1.4)) throw Error(`radares: ${e && e.length}, contra ${n} antes`);
   const m = { N: 0, NNE: 22, NE: 45, ENE: 67, E: 90, ESE: 112, SE: 135, SSE: 157, S: 180, SSW: 202, SW: 225, WSW: 247, W: 270, WNW: 292, NW: 315, NNW: 337 };
@@ -151,8 +184,11 @@ function radares() {
   };
   const parte = async (nome, f) => { try { await f() } catch (e) { falhas++; console.log(`::error::${nome}: ${e.message.split('\n')[0]}`) } };
   await parte('roubos', async () => {
-    const es = espiritoSanto(), sp = await saoPaulo();
+    const planilhas = planilhasSP(), fontes = JSON.stringify([planilhas, await resumosES()]), f = SAIDA + '/fontes.json';
+    if (fs.existsSync(f) && fs.readFileSync(f, 'utf8') === fontes) return console.log('roubos.bin: SP e ES não publicaram nada novo');
+    const es = espiritoSanto(), sp = await saoPaulo(planilhas);
     gravar('roubos.bin', binario([...sp.pontos, ...es.pontos])); v.periodos.sp = sp.periodo; v.periodos.es = es.periodo;
+    fs.writeFileSync(f, fontes);
   });
   await parte('rio', () => { const r = rio(); gravar('regioes.json', r.texto); v.periodos.rj = r.periodo });
   await parte('radares', () => {
