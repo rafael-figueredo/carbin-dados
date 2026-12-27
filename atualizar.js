@@ -6,16 +6,22 @@ const CACHE = process.argv[2], TMP = CACHE || fs.mkdtempSync(path.join(os.tmpdir
 const hoje = new Date().toISOString().slice(0, 10), base = f => JSON.parse(fs.readFileSync(path.join(__dirname, 'base', f)));
 const antes = fs.existsSync(SAIDA + '/versao.json') ? JSON.parse(fs.readFileSync(SAIDA + '/versao.json')) : { arquivos: {}, periodos: {} };
 
+/// Site fora do ar ou que não respondeu: a próxima rodada tenta de novo, sem alarme.
+class ForaDoAr extends Error {}
+const curl = (args, url) => {
+  try { return execFileSync('curl', ['-fsSL', '--connect-timeout', '20', '--retry', '2', '--retry-delay', '10', '-A', 'carbin-dados/1.0', ...args, url], { stdio: ['ignore', 'pipe', 'ignore'] }).toString() }
+  catch (e) { throw Object.assign(new ForaDoAr(`${new URL(url).host} não respondeu (curl ${e.status})`), { http: e.status === 22 }) }
+};
 function baixar(nome, url, extra = []) {
   const f = path.join(TMP, nome);
   if (fs.existsSync(f)) return f;
-  execFileSync('curl', ['-fsSL', '--retry', '3', '--retry-delay', '10', '-m', '400', '-A', 'carbin-dados/1.0', '-o', f, ...extra, url], { stdio: ['ignore', 'ignore', 'inherit'] });
+  curl(['-m', '400', '-o', f, ...extra], url);
   return f;
 }
 
 /// Tamanho e data do arquivo no site, para saber se mudou sem baixar.
 const cabecalho = url => {
-  const h = execFileSync('curl', ['-fsSLI', '--retry', '3', '-m', '60', '-A', 'carbin-dados/1.0', url]).toString().toLowerCase(), g = n => [...h.matchAll(new RegExp(`^${n}: *(.+?)\\s*$`, 'gm'))].pop()?.[1];
+  const h = curl(['-I', '-m', '40'], url).toLowerCase(), g = n => [...h.matchAll(new RegExp(`^${n}: *(.+?)\\s*$`, 'gm'))].pop()?.[1];
   return { bytes: +g('content-length'), data: g('last-modified') || g('etag') || '' };
 };
 /// O site da SSP-SP é lento para quem está fora do Brasil: baixa em pedaços ao mesmo tempo.
@@ -25,8 +31,8 @@ async function baixarGrande(nome, url, bytes) {
   const n = 6, passo = Math.ceil(bytes / n), t = Date.now();
   await Promise.all([...Array(n).keys()].map(i => new Promise((ok, no) => {
     const fim = Math.min(bytes, (i + 1) * passo) - 1;
-    spawn('curl', ['-fsSL', '--retry', '4', '--retry-delay', '5', '--retry-all-errors', '-m', '600', '-A', 'carbin-dados/1.0', '-r', `${i * passo}-${fim}`, '-o', `${f}.${i}`, url], { stdio: 'ignore' })
-      .on('close', c => c || fs.statSync(`${f}.${i}`).size !== fim - i * passo + 1 ? no(Error(`${nome}: pedaço ${i} falhou (${c})`)) : ok()).on('error', no);
+    spawn('curl', ['-fsSL', '--connect-timeout', '20', '--retry', '3', '--retry-delay', '5', '--retry-all-errors', '-m', '240', '-A', 'carbin-dados/1.0', '-r', `${i * passo}-${fim}`, '-o', `${f}.${i}`, url], { stdio: 'ignore' })
+      .on('close', c => c || !fs.existsSync(`${f}.${i}`) || fs.statSync(`${f}.${i}`).size !== fim - i * passo + 1 ? no(new ForaDoAr(`${nome}: pedaço ${i} falhou (curl ${c})`)) : ok()).on('error', no);
   })));
   const s = fs.openSync(f, 'w'); for (let i = 0; i < n; i++) { fs.writeSync(s, fs.readFileSync(`${f}.${i}`)); fs.rmSync(`${f}.${i}`) } fs.closeSync(s);
   console.log(nome, Math.round(bytes / 1e6), 'MB em', Math.round((Date.now() - t) / 1000), 's');
@@ -95,7 +101,7 @@ const urlSP = a => `https://www.ssp.sp.gov.br/assets/estatistica/transparencia/s
 /// As duas planilhas mais novas; em janeiro a do ano novo ainda não existe.
 function planilhasSP() {
   const ano = +hoje.slice(0, 4), ver = a => ({ ano: a, ...cabecalho(urlSP(a)) });
-  try { return [ver(ano - 1), ver(ano)] } catch { return [ver(ano - 2), ver(ano - 1)] }
+  try { return [ver(ano - 1), ver(ano)] } catch (e) { if (!e.http) throw e; return [ver(ano - 2), ver(ano - 1)] }
 }
 async function saoPaulo(planilhas) {
   const partes = [];
@@ -169,7 +175,8 @@ function radares() {
   let e; for (const s of ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']) {
     try { e = JSON.parse(fs.readFileSync(baixar('osm_radares.json', s, ['--data-urlencode', 'data=' + q]))).elements; if (e.length) break } catch (x) { if (!CACHE) fs.rmSync(TMP + '/osm_radares.json', { force: true }); console.log('radares:', s, x.message.split('\n')[0]) }
   }
-  const n = antes.radares; if (!e || e.length < 5000 || n && (e.length < n * 0.9 || e.length > n * 1.4)) throw Error(`radares: ${e && e.length}, contra ${n} antes`);
+  const n = antes.radares; if (!e) throw new ForaDoAr('OpenStreetMap não respondeu');
+  if (e.length < 5000 || n && (e.length < n * 0.9 || e.length > n * 1.4)) throw Error(`radares: ${e.length}, contra ${n} antes`);
   const m = { N: 0, NNE: 22, NE: 45, ENE: 67, E: 90, ESE: 112, SE: 135, SSE: 157, S: 180, SSW: 202, SW: 225, WSW: 247, W: 270, WNW: 292, NW: 315, NNW: 337 };
   const dir = s => { if (!s) return -1; const n = parseFloat(s); return isNaN(n) ? (m[s.toUpperCase()] ?? -1) : Math.round(n) % 360 };
   const lista = e.map(x => [+x.lat.toFixed(6), +x.lon.toFixed(6), parseInt(x.tags.maxspeed) || 0, dir(x.tags.direction)]);
@@ -182,7 +189,7 @@ function radares() {
     const b = Buffer.from(conteudo), sha256 = crypto.createHash('sha256').update(b).digest('hex'); if (v.arquivos[nome]?.sha256 === sha256) return console.log(nome, 'igual');
     fs.writeFileSync(path.join(SAIDA, nome), b); v.arquivos[nome] = { sha256, bytes: b.length }; mudou = true; console.log(nome, 'novo:', b.length, 'bytes');
   };
-  const parte = async (nome, f) => { try { await f() } catch (e) { falhas++; console.log(`::error::${nome}: ${e.message.split('\n')[0]}`) } };
+  const parte = async (nome, f) => { try { await f() } catch (e) { const fora = e instanceof ForaDoAr; if (!fora) falhas++; console.log(`::${fora ? 'warning' : 'error'}::${nome}: ${e.message.split('\n')[0]}`) } };
   await parte('roubos', async () => {
     const planilhas = planilhasSP(), fontes = JSON.stringify([planilhas, await resumosES()]), f = SAIDA + '/fontes.json';
     if (fs.existsSync(f) && fs.readFileSync(f, 'utf8') === fontes) return console.log('roubos.bin: SP e ES não publicaram nada novo');
@@ -197,6 +204,9 @@ function radares() {
     if (fs.existsSync(f) && lista(fs.readFileSync(f)) === lista(r.texto)) return console.log('radares.json igual');
     gravar('radares.json', r.texto); v.radares = r.total;
   });
+  // Dado velho demais é sinal de que uma fonte parou ou mudou de endereço.
+  const agora = +hoje.slice(0, 4) * 12 + +hoje.slice(5, 7) - 1, idade = t => agora - (+t.slice(0, 4) * 12 + +t.slice(5, 7) - 1);
+  for (const [f, max] of [['sp', 4], ['rj', 4], ['es', 30]]) if (idade(v.periodos[f].fim) > max) { falhas++; console.log(`::error::${f}: os dados param em ${v.periodos[f].fim}`) }
   if (mudou) { v.gerado = hoje; fs.writeFileSync(SAIDA + '/versao.json', JSON.stringify(v, null, 1) + '\n') }
   console.log(JSON.stringify(v.periodos), 'radares', v.radares, 'falhas', falhas);
   if (!CACHE) fs.rmSync(TMP, { recursive: true });

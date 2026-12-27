@@ -1,6 +1,6 @@
 # Dados do Carbin
 
-Arquivos que o app Carbin baixa para avisar de radares e de áreas com muitos roubos. Um robô refaz tudo uma vez por semana.
+Arquivos que o app Carbin baixa para avisar de radares e de áreas com muitos roubos. Um robô confere as fontes às segundas, quartas e sextas.
 
 | Arquivo | O que é | Fonte |
 |---|---|---|

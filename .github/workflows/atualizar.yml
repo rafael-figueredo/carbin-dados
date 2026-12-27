@@ -1,13 +1,14 @@
 name: Atualizar dados
 on:
-  schedule: [{ cron: "17 9 * * 1" }]
+  # O site da SSP-SP às vezes não responde às máquinas do GitHub; sem novidade, a rodada é rápida.
+  schedule: [{ cron: "17 9 * * 1,3,5" }]
   workflow_dispatch:
 permissions: { contents: write }
 concurrency: atualizar
 jobs:
   dados:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
