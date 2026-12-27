@@ -215,14 +215,14 @@ function acidentesPRF() {
   const anos = [...ids.keys()].sort().slice(-2); if (anos.length < 2) throw Error('prf: não achei os arquivos na página');
   const L = anos.flatMap(a => tabela(execFileSync('unzip', ['-p', baixar(`prf-${a}.zip`, `https://drive.usercontent.google.com/download?id=${ids.get(a)}&export=download&confirm=t`)], { maxBuffer: 1 << 28 }).toString('latin1'), ';'));
   const { j, itens } = recorte(L.filter(x => /Feridas|Fatais/.test(x.classificacao_acidente)), x => mesDe(x.data_inversa));
-  return { periodo: conferir('prf', itens.length, j, 0.6, 1.6, 'acidentes'), trechos: focos(itens.filter(x => x.uf !== 'SP').map(x => [numero(x.latitude), numero(x.longitude), +x.mortos]).filter(p => p[0] < 6 && p[0] > -34 && p[1] < -32 && p[1] > -74), 400, 8) };
+  return { periodo: conferir('prf', itens.length, j, 0.6, 1.6, 'acidentes'), trechos: focos(itens.filter(x => x.uf !== 'SP').map(x => [numero(x.latitude), numero(x.longitude), +x.mortos]).filter(p => p[0] < 6 && p[0] > -34 && p[1] < -32 && p[1] > -74), 400, 12) };
 }
 function acidentesSP() {
   const z = baixar('infosiga.zip', 'https://infosiga.detran.sp.gov.br/painel/download/file/dados_infosiga.zip');
   const arq = execFileSync('unzip', ['-Z1', z]).toString().split(/\s+/).filter(x => /^sinistros_.*csv$/.test(x)).sort().slice(-2);
   const tudo = arq.flatMap(a => tabela(execFileSync('unzip', ['-p', z, a], { maxBuffer: 1 << 30 }).toString('latin1'), ';').filter(x => /^SINISTRO/.test(x.tipo_registro)).map(x => [numero(x.latitude), numero(x.longitude), +x.qtd_gravidade_fatal || 0, mesDe(x.ano_mes_sinistro), /RODOV/.test(x.tipo_via)]));
   const { j, itens } = recorte(tudo, x => x[3]), bons = semPadrao(itens.filter(p => p[0] < -19.7 && p[0] > -25.4 && p[1] < -44 && p[1] > -53.2), 10, 'infosiga');
-  return { periodo: conferir('infosiga', itens.length, j, 0.6, 1.6, 'acidentes'), trechos: [...focos(bons.filter(p => p[4]), 400, 8), ...focos(bons.filter(p => !p[4]), 120, 10)] };
+  return { periodo: conferir('infosiga', itens.length, j, 0.6, 1.6, 'acidentes'), trechos: [...focos(bons.filter(p => p[4]), 400, 12), ...focos(bons.filter(p => !p[4]), 120, 12)] };
 }
 
 /// 10 bytes por lugar: latitude e longitude × 100.000 (Int32), roubos de dia e de noite (UInt8), em ordem de latitude.
