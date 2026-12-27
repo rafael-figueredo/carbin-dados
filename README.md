@@ -1,0 +1,16 @@
+# Dados do Carbin
+
+Arquivos que o app Carbin baixa para avisar de radares e de áreas com muitos roubos. Um robô refaz tudo uma vez por semana.
+
+| Arquivo | O que é | Fonte |
+|---|---|---|
+| `dados/radares.json` | Radares fixos do Brasil: latitude, longitude, limite, direção | © colaboradores do OpenStreetMap (ODbL) |
+| `dados/roubos.bin` | Roubos dos últimos 12 meses publicados, por lugar, de dia e de noite | SSP-SP e SESP-ES |
+| `dados/regioes.json` | Roubos de rua e de veículo por delegacia do Rio | ISP-RJ |
+| `dados/versao.json` | Período de cada fonte e a soma SHA-256 de cada arquivo | |
+
+`roubos.bin` tem 10 bytes por lugar: latitude e longitude × 100.000 (Int32, little-endian) e as contagens de dia e de noite (UInt8).
+
+São só contagens: não há nome, número de boletim nem endereço. Lugares movimentados têm mais registros, e isso não diz nada sobre quem mora lá.
+
+Se uma fonte falha ou vem muito diferente da anterior, o robô mantém o arquivo antigo. `radares.json` e `base/es.json` derivam do OpenStreetMap e seguem a licença ODbL.

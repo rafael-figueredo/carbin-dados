@@ -1,0 +1,36 @@
+{
+ "formato": 1,
+ "gerado": "2026-12-27",
+ "arquivos": {
+  "roubos.bin": {
+   "sha256": "dbe70550cc22bac16dd20fe9cf1a0df407f1fa7ee4ddd3efeea09279dd092c68",
+   "bytes": 987190
+  },
+  "regioes.json": {
+   "sha256": "d66e2f55575195690b2fe2a9a0b7acc1946b3cfc2459185383c81080e10392ab",
+   "bytes": 1004805
+  },
+  "radares.json": {
+   "sha256": "ea30c6759bfd890e3943d005cb0ebaf57b7fc4128e556c1a113eaf157a55ccf0",
+   "bytes": 305563
+  }
+ },
+ "periodos": {
+  "sp": {
+   "inicio": "2025-11",
+   "fim": "2026-10",
+   "total": 140978
+  },
+  "es": {
+   "inicio": "2025-01",
+   "fim": "2025-12",
+   "total": 4184
+  },
+  "rj": {
+   "inicio": "2025-12",
+   "fim": "2026-11",
+   "total": 71388
+  }
+ },
+ "radares": 10322
+}
