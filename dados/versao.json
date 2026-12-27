@@ -1,18 +1,22 @@
 {
- "formato": 1,
+ "formato": 2,
  "gerado": "2026-12-27",
  "arquivos": {
   "roubos.bin": {
-   "sha256": "dbe70550cc22bac16dd20fe9cf1a0df407f1fa7ee4ddd3efeea09279dd092c68",
-   "bytes": 987190
+   "sha256": "bf90590681ce1dd1004d75789e61ec39a71fba41f281d1cbf556c699a7c65bf4",
+   "bytes": 1175880
   },
   "regioes.json": {
-   "sha256": "d66e2f55575195690b2fe2a9a0b7acc1946b3cfc2459185383c81080e10392ab",
-   "bytes": 1004805
+   "sha256": "1b2e136ff91482be3db5331c29e25a5d950a462def736a3b87756add5ce7f7db",
+   "bytes": 1044786
   },
   "radares.json": {
    "sha256": "98562ce103f9dc719fb86c518943f0dd0038b67f0792ccf5c1a30884696671eb",
    "bytes": 305591
+  },
+  "acidentes.json": {
+   "sha256": "aead2fdfc3b80c6b729d64c03764b54f93ce022edd7989b41cb0fcd61a0e5790",
+   "bytes": 46056
   }
  },
  "periodos": {
@@ -30,6 +34,36 @@
    "inicio": "2025-12",
    "fim": "2026-11",
    "total": 71388
+  },
+  "pa": {
+   "inicio": "2025-12",
+   "fim": "2026-11",
+   "total": 21157
+  },
+  "am": {
+   "inicio": "2025-01",
+   "fim": "2025-12",
+   "total": 19151
+  },
+  "rs": {
+   "inicio": "2025-12",
+   "fim": "2026-11",
+   "total": 10483
+  },
+  "mg": {
+   "inicio": "2025-12",
+   "fim": "2026-11",
+   "total": 5567
+  },
+  "prf": {
+   "inicio": "2025-12",
+   "fim": "2026-11",
+   "total": 62653
+  },
+  "infosiga": {
+   "inicio": "2025-12",
+   "fim": "2026-11",
+   "total": 105774
   }
  },
  "radares": 10323
