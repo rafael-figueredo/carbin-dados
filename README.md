@@ -8,6 +8,7 @@ Arquivos que o app Carbin baixa para avisar de radares e de áreas com muitos ro
 | `dados/roubos.bin` | Roubos dos últimos 12 meses publicados, por lugar, de dia e de noite | SSP-SP, SESP-ES, SEGUP-PA e SSP-AM (Manaus) |
 | `dados/regioes.json` | Roubos por delegacia do Rio e nos bairros com mais roubos do RS e de MG; limites de onde há dado | ISP-RJ, SSP-RS, SEJUSP-MG e IBGE |
 | `dados/acidentes.json` | Trechos com acidentes repetidos: latitude, longitude, acidentes com feridos ou mortos em 12 meses, mortes | PRF (rodovias federais) e Infosiga-SP (Detran-SP, CC BY 4.0) |
+| `dados/estados.json` | Mapa, rotas e busca de cada estado, para usar sem internet: lista com tamanho e soma SHA-256; os arquivos ficam nas [versões](https://github.com/rafael-figueredo/carbin-dados/releases) | © colaboradores do OpenStreetMap (ODbL), mapa no esquema do OpenMapTiles |
 | `dados/versao.json` | Período de cada fonte e a soma SHA-256 de cada arquivo | |
 
 `roubos.bin` tem 10 bytes por lugar: latitude e longitude × 100.000 (Int32, little-endian) e as contagens de dia e de noite (UInt8).
